@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gift Hamper - Triveni Motocorp</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0} body{font-family:Arial,sans-serif;background:#ef3340;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}.box{background:#fff;max-width:500px;width:100%;padding:36px;border-radius:18px;box-shadow:0 12px 40px rgba(0,0,0,.2);text-align:center}.logo{width:min(300px,90%);background:#ef3340;border-radius:12px;padding:18px;margin:0 auto 28px;display:block}.hidden{display:none!important}h1{color:#ef3340;font-size:32px;margin-bottom:12px}h2{color:#333;margin-bottom:12px}p{color:#666;margin-bottom:12px}.subtitle{margin-bottom:20px}input{width:100%;padding:14px;margin:9px 0;font-size:16px;border:2px solid #ddd;border-radius:9px}input:focus{outline:none;border-color:#ef3340}button{width:100%;padding:14px;margin-top:18px;background:#ef3340;color:#fff;border:0;border-radius:9px;font-size:17px;font-weight:bold;cursor:pointer}button:hover{filter:brightness(.92)}button:disabled{opacity:.6}.error{color:#d50000;font-size:14px;margin-top:14px}.trophy{font-size:58px;margin:10px}.info{background:#fff4f4;border-left:5px solid #ef3340;padding:20px;margin-top:22px;border-radius:8px}.brand{font-size:22px;font-weight:bold;color:#ef3340}.stall{font-size:18px;font-weight:bold;color:#333;margin-top:7px}.already{font-size:18px;line-height:1.5}.note{font-size:13px;color:#888;margin-top:18px}
+</style>
+</head>
+<body>
+<div class="box" id="formPage">
+<img class="logo" src="{{ url_for('static', filename='triveni-logo.png') }}" alt="Triveni Motocorp">
+<h1>Win a Gift Hamper!</h1><p class="subtitle">Enter your details to participate</p>
+<input id="name" placeholder="Enter Your Name" type="text" autocomplete="name">
+<input id="age" placeholder="Enter Your Age" type="number" min="1" max="120">
+<input id="contact" placeholder="Enter Contact Number" type="tel" inputmode="numeric" autocomplete="tel">
+<button id="submitBtn" onclick="submitForm()">Submit</button><p class="error" id="error"></p>
+</div>
+<div class="box hidden" id="congratsPage">
+<img class="logo" src="{{ url_for('static', filename='triveni-logo.png') }}" alt="Triveni Motocorp">
+<div class="trophy">🏆</div><h1>Congratulations!</h1><h2>You Won<br>Gift Hamper</h2><p id="greetName"></p>
+<div class="info"><p>📍 Collect From:</p><p class="brand">Triveni Motocorp</p><p class="stall">Stall No. J17</p></div>
+<p class="note">This device has already participated.</p>
+</div>
+<div class="box hidden" id="alreadyPage">
+<img class="logo" src="{{ url_for('static', filename='triveni-logo.png') }}" alt="Triveni Motocorp">
+<div class="trophy">✓</div><h1>Already Participated</h1><p class="already">You have already participated in this Gift Hamper campaign.</p><div class="info"><p class="brand">Triveni Motocorp</p><p class="stall">Thank you for participating!</p></div>
+</div>
+<script>
+const KEY='triveniGiftHamperParticipated';
+function show(id){['formPage','congratsPage','alreadyPage'].forEach(x=>document.getElementById(x).classList.add('hidden'));document.getElementById(id).classList.remove('hidden')}
+if(localStorage.getItem(KEY)==='yes') show('alreadyPage');
+async function submitForm(){
+ const name=document.getElementById('name').value.trim(),age=document.getElementById('age').value.trim(),contact=document.getElementById('contact').value.replace(/\D/g,''),error=document.getElementById('error'),btn=document.getElementById('submitBtn'); error.textContent='';
+ if(!name){error.textContent='Please enter your name';return} if(!age||Number(age)<1||Number(age)>120){error.textContent='Please enter a valid age';return} if(contact.length<10){error.textContent='Please enter a valid contact number';return}
+ btn.disabled=true;btn.textContent='Processing...';
+ try{const r=await fetch('/api/submit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,age,contact})}); const result=await r.json().catch(()=>({}));
+  if(r.ok){localStorage.setItem(KEY,'yes');document.getElementById('greetName').textContent='👋 Hello '+name+'!';show('congratsPage')}
+  else if(r.status===409&&result.error==='already_participated'){localStorage.setItem(KEY,'yes');show('alreadyPage')}
+  else error.textContent='Error submitting. Please try again.';
+ }catch(e){error.textContent='Connection error. Please try again.'} finally{btn.disabled=false;btn.textContent='Submit'}
+}
+document.getElementById('contact').addEventListener('keypress',e=>{if(e.key==='Enter')submitForm()});
+</script>
+</body></html>
