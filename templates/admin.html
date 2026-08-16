@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin - Triveni Participants</title>
+<style>
+:root{--red:#ef3340;--dark:#222;--bg:#f5f5f5}*{box-sizing:border-box}body{margin:0;font-family:Arial,sans-serif;background:var(--bg);color:var(--dark)}.wrap{max-width:1100px;margin:0 auto;padding:30px 20px 60px}.top{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap}.brand{display:flex;align-items:center;gap:14px}.brand img{width:190px;background:var(--red);padding:10px 14px;border-radius:10px}.brand h1{font-size:30px;margin:0;color:var(--red)}.card{background:#fff;border-radius:14px;padding:22px;margin-top:22px;box-shadow:0 5px 20px rgba(0,0,0,.06)}.summary{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}.count{font-size:18px}.count strong{font-size:30px;color:var(--red);margin-left:5px}.actions{display:flex;gap:10px;flex-wrap:wrap}.btn{display:inline-flex;align-items:center;justify-content:center;text-decoration:none;padding:12px 18px;border-radius:9px;font-weight:bold;border:2px solid var(--red);transition:.15s}.excel{background:var(--red);color:#fff}.pdf{background:#fff;color:var(--red)}.btn:hover{transform:translateY(-1px);filter:brightness(.96)}.table-wrap{overflow:auto;margin-top:22px;background:#fff;border-radius:14px;box-shadow:0 5px 20px rgba(0,0,0,.06)}table{width:100%;border-collapse:collapse;min-width:720px}th,td{padding:14px 16px;text-align:left;border-bottom:1px solid #e8e8e8}th{background:var(--red);color:#fff}tbody tr:hover{background:#fff6f6}.empty{text-align:center;padding:35px;color:#777}@media(max-width:650px){.brand h1{font-size:24px}.brand img{width:150px}.actions{width:100%}.btn{flex:1}.wrap{padding:20px 12px 40px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div class="brand">
+      <img src="{{ url_for('static', filename='triveni-logo.png') }}" alt="Triveni Motocorp">
+      <h1>Participants</h1>
+    </div>
+  </div>
+
+  <div class="card summary">
+    <div class="count">Total Participants: <strong>{{ total }}</strong></div>
+    <div class="actions">
+      <a class="btn excel" href="{{ url_for('export_excel') }}">Export Excel</a>
+      <a class="btn pdf" href="{{ url_for('export_pdf') }}">Export PDF</a>
+    </div>
+  </div>
+
+  <div class="table-wrap">
+    {% if participants %}
+    <table>
+      <thead><tr><th>S.N.</th><th>Name</th><th>Age</th><th>Contact</th><th>Time</th></tr></thead>
+      <tbody>
+      {% for p in participants %}
+        <tr><td>{{ loop.index }}</td><td>{{ p.get('name','') }}</td><td>{{ p.get('age','-') }}</td><td>{{ p.get('contact','') }}</td><td>{{ p.get('time','') }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <div class="empty">No participants yet.</div>
+    {% endif %}
+  </div>
+</div>
+</body>
+</html>
