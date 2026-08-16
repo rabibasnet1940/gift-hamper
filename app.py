@@ -1,188 +1,481 @@
 from flask import Flask, render_template, request, jsonify, send_file
-import json
-from datetime import datetime
-import os
+import requests
 from io import BytesIO
-from html import escape
+from datetime import datetime
 
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
+
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.enums import TA_CENTER
-from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+from reportlab.platypus import (
+    SimpleDocTemplate,
+    Table,
+    TableStyle,
+    Paragraph,
+    Spacer
+)
+
 
 app = Flask(__name__)
-DATA_FILE = 'data.json'
-BRAND_RED = 'EF3340'
 
 
-def load_data():
-    if os.path.exists(DATA_FILE):
-        try:
-            with open(DATA_FILE, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except (json.JSONDecodeError, OSError):
-            return []
-    return []
+GOOGLE_SCRIPT_URL = (
+    "https://script.google.com/macros/s/"
+    "AKfycbz_tUHTBPMCdWbecnvqOKWl6pkBlxY8L5eJKKcXx_fSTLQsVmoATDjaN_dp-BzPshIW/exec"
+)
 
 
-def save_data(data):
-    with open(DATA_FILE, 'w', encoding='utf-8') as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+# =========================================================
+# HOME PAGE
+# =========================================================
 
-
-@app.route('/')
+@app.route("/")
 def home():
-    return render_template('app.html')
+    return render_template("app.html")
 
 
-@app.route('/api/submit', methods=['POST'])
+# =========================================================
+# SUBMIT PARTICIPANT
+# =========================================================
+
+@app.route("/api/submit", methods=["POST"])
 def submit():
-    data = request.get_json(silent=True) or {}
-    name = str(data.get('name', '')).strip()
-    age = str(data.get('age', '')).strip()
-    contact = ''.join(ch for ch in str(data.get('contact', '')) if ch.isdigit())
-
-    if not name or not age or not contact:
-        return jsonify({'error': 'Missing data'}), 400
     try:
-        age_num = int(age)
-        if age_num < 1 or age_num > 120:
-            raise ValueError
-    except ValueError:
-        return jsonify({'error': 'Invalid age'}), 400
-    if len(contact) < 10:
-        return jsonify({'error': 'Invalid contact number'}), 400
+        data = request.get_json(silent=True) or {}
 
-    participants = load_data()
-    if any(''.join(ch for ch in str(p.get('contact', '')) if ch.isdigit()) == contact for p in participants):
-        return jsonify({'error': 'already_participated'}), 409
+        name = str(data.get("name", "")).strip()
+        age = str(data.get("age", "")).strip()
+        contact = str(data.get("contact", "")).strip()
 
-    participants.append({
-        'name': name,
-        'age': age,
-        'contact': contact,
-        'time': datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    })
-    save_data(participants)
-    return jsonify({'success': True})
+        if not name or not age or not contact:
+            return jsonify({
+                "success": False,
+                "error": "Missing data"
+            }), 400
+
+        # Send data to Google Sheet
+        response = requests.post(
+            GOOGLE_SCRIPT_URL,
+            json={
+                "name": name,
+                "age": age,
+                "contact": contact
+            },
+            timeout=20
+        )
+
+        response.raise_for_status()
+
+        result = response.json()
+
+        # Duplicate participant
+        if result.get("duplicate"):
+            return jsonify({
+                "success": False,
+                "duplicate": True,
+                "error": "Already participated"
+            }), 409
+
+        if not result.get("success"):
+            return jsonify({
+                "success": False,
+                "error": result.get(
+                    "error",
+                    "Unable to save participant"
+                )
+            }), 500
+
+        return jsonify({
+            "success": True
+        })
+
+    except requests.RequestException as e:
+        print("Google Sheet connection error:", e)
+
+        return jsonify({
+            "success": False,
+            "error": "Google Sheet connection error"
+        }), 500
+
+    except Exception as e:
+        print("Submit error:", e)
+
+        return jsonify({
+            "success": False,
+            "error": "Server error"
+        }), 500
 
 
-@app.route('/admin')
+# =========================================================
+# GET PARTICIPANTS FROM GOOGLE SHEET
+# =========================================================
+
+def get_participants():
+    try:
+        response = requests.get(
+            GOOGLE_SCRIPT_URL,
+            params={
+                "action": "list"
+            },
+            timeout=20
+        )
+
+        response.raise_for_status()
+
+        data = response.json()
+
+        if data.get("success"):
+            return data.get("participants", [])
+
+        return []
+
+    except Exception as e:
+        print("Participant fetch error:", e)
+        return []
+
+
+# =========================================================
+# ADMIN PAGE
+# =========================================================
+
+@app.route("/admin")
 def admin():
-    participants = list(reversed(load_data()))
-    return render_template('admin.html', participants=participants, total=len(participants))
+    participants = get_participants()
+
+    # Latest participant first
+    participants = list(reversed(participants))
+
+    return render_template(
+        "admin.html",
+        participants=participants,
+        total=len(participants)
+    )
 
 
-@app.route('/admin/export/excel')
+# =========================================================
+# EXCEL EXPORT
+# =========================================================
+
+@app.route("/admin/export/excel")
 def export_excel():
-    participants = load_data()
+    participants = get_participants()
+
     wb = Workbook()
     ws = wb.active
-    ws.title = 'Participants'
-    ws.sheet_view.showGridLines = False
 
-    ws.merge_cells('A1:E1')
-    title = ws['A1']
-    title.value = 'Triveni Motocorp - Gift Hamper Participants'
-    title.font = Font(size=18, bold=True, color='FFFFFF')
-    title.fill = PatternFill('solid', fgColor=BRAND_RED)
-    title.alignment = Alignment(horizontal='center', vertical='center')
-    ws.row_dimensions[1].height = 30
+    ws.title = "Participants"
 
-    headers = ['S.N.', 'Name', 'Age', 'Contact', 'Time']
-    for col, value in enumerate(headers, 1):
-        cell = ws.cell(row=3, column=col, value=value)
-        cell.font = Font(bold=True, color='FFFFFF')
-        cell.fill = PatternFill('solid', fgColor=BRAND_RED)
-        cell.alignment = Alignment(horizontal='center')
+    # Title
+    ws.merge_cells("A1:E1")
 
-    for idx, p in enumerate(participants, 1):
-        row = idx + 3
-        values = [idx, p.get('name', ''), p.get('age', ''), p.get('contact', ''), p.get('time', '')]
-        for col, value in enumerate(values, 1):
-            cell = ws.cell(row=row, column=col, value=value)
-            cell.alignment = Alignment(vertical='center')
-        ws.cell(row=row, column=4).number_format = '@'
-
-    widths = [9, 28, 10, 20, 24]
-    for i, width in enumerate(widths, 1):
-        ws.column_dimensions[get_column_letter(i)].width = width
-    ws.freeze_panes = 'A4'
-    ws.auto_filter.ref = f'A3:E{max(3, len(participants) + 3)}'
-
-    out = BytesIO()
-    wb.save(out)
-    out.seek(0)
-    filename = f'triveni-participants-{datetime.now().strftime("%Y%m%d-%H%M")}.xlsx'
-    return send_file(
-        out,
-        as_attachment=True,
-        download_name=filename,
-        mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    title = ws["A1"]
+    title.value = "TRIVENI MOTOCORP - GIFT HAMPER PARTICIPANTS"
+    title.font = Font(
+        bold=True,
+        size=16,
+        color="FFFFFF"
+    )
+    title.fill = PatternFill(
+        "solid",
+        fgColor="EF3340"
+    )
+    title.alignment = Alignment(
+        horizontal="center"
     )
 
-
-@app.route('/admin/export/pdf')
-def export_pdf():
-    participants = load_data()
-    out = BytesIO()
-    doc = SimpleDocTemplate(
-        out,
-        pagesize=landscape(A4),
-        rightMargin=28,
-        leftMargin=28,
-        topMargin=28,
-        bottomMargin=28,
-        title='Triveni Motocorp - Gift Hamper Participants'
-    )
-    styles = getSampleStyleSheet()
-    title_style = styles['Title']
-    title_style.alignment = TA_CENTER
-    title_style.textColor = colors.HexColor('#EF3340')
-    title_style.fontSize = 18
-
-    elements = [
-        Paragraph('Triveni Motocorp - Gift Hamper Participants', title_style),
-        Spacer(1, 8),
-        Paragraph(f'Total Participants: <b>{len(participants)}</b>', styles['Normal']),
-        Spacer(1, 14),
+    # Header
+    headers = [
+        "S.N.",
+        "Name",
+        "Age",
+        "Contact",
+        "Time"
     ]
 
-    data = [['S.N.', 'Name', 'Age', 'Contact', 'Time']]
-    for idx, p in enumerate(participants, 1):
-        data.append([
-            str(idx),
-            escape(str(p.get('name', ''))),
-            escape(str(p.get('age', ''))),
-            escape(str(p.get('contact', ''))),
-            escape(str(p.get('time', ''))),
+    for col, header in enumerate(headers, start=1):
+        cell = ws.cell(
+            row=3,
+            column=col,
+            value=header
+        )
+
+        cell.font = Font(
+            bold=True,
+            color="FFFFFF"
+        )
+
+        cell.fill = PatternFill(
+            "solid",
+            fgColor="EF3340"
+        )
+
+        cell.alignment = Alignment(
+            horizontal="center"
+        )
+
+    # Data
+    for index, participant in enumerate(
+        participants,
+        start=1
+    ):
+        row = index + 3
+
+        ws.cell(
+            row=row,
+            column=1,
+            value=index
+        )
+
+        ws.cell(
+            row=row,
+            column=2,
+            value=participant.get("name", "")
+        )
+
+        ws.cell(
+            row=row,
+            column=3,
+            value=participant.get("age", "")
+        )
+
+        # Keep contact as text
+        contact_cell = ws.cell(
+            row=row,
+            column=4,
+            value=str(
+                participant.get("contact", "")
+            )
+        )
+
+        contact_cell.number_format = "@"
+
+        ws.cell(
+            row=row,
+            column=5,
+            value=participant.get("time", "")
+        )
+
+    # Column widths
+    widths = {
+        1: 8,
+        2: 28,
+        3: 10,
+        4: 20,
+        5: 24
+    }
+
+    for column, width in widths.items():
+        ws.column_dimensions[
+            get_column_letter(column)
+        ].width = width
+
+    ws.freeze_panes = "A4"
+
+    output = BytesIO()
+
+    wb.save(output)
+
+    output.seek(0)
+
+    filename = (
+        "triveni_gift_hamper_participants_"
+        + datetime.now().strftime("%Y%m%d_%H%M%S")
+        + ".xlsx"
+    )
+
+    return send_file(
+        output,
+        as_attachment=True,
+        download_name=filename,
+        mimetype=(
+            "application/vnd.openxmlformats-"
+            "officedocument.spreadsheetml.sheet"
+        )
+    )
+
+
+# =========================================================
+# PDF EXPORT
+# =========================================================
+
+@app.route("/admin/export/pdf")
+def export_pdf():
+    participants = get_participants()
+
+    output = BytesIO()
+
+    doc = SimpleDocTemplate(
+        output,
+        pagesize=landscape(A4),
+        rightMargin=30,
+        leftMargin=30,
+        topMargin=30,
+        bottomMargin=30
+    )
+
+    styles = getSampleStyleSheet()
+
+    title_style = styles["Title"]
+    title_style.alignment = TA_CENTER
+    title_style.textColor = colors.HexColor(
+        "#EF3340"
+    )
+
+    elements = []
+
+    elements.append(
+        Paragraph(
+            "TRIVENI MOTOCORP",
+            title_style
+        )
+    )
+
+    elements.append(
+        Paragraph(
+            "Gift Hamper Participants",
+            styles["Heading2"]
+        )
+    )
+
+    elements.append(
+        Spacer(1, 16)
+    )
+
+    table_data = [
+        [
+            "S.N.",
+            "Name",
+            "Age",
+            "Contact",
+            "Time"
+        ]
+    ]
+
+    for index, participant in enumerate(
+        participants,
+        start=1
+    ):
+        table_data.append([
+            str(index),
+            participant.get("name", ""),
+            participant.get("age", ""),
+            participant.get("contact", ""),
+            participant.get("time", "")
         ])
 
-    table = Table(data, repeatRows=1, colWidths=[45, 190, 55, 135, 155])
-    table.setStyle(TableStyle([
-        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#EF3340')),
-        ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
-        ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-        ('ALIGN', (0, 0), (0, -1), 'CENTER'),
-        ('ALIGN', (2, 1), (2, -1), 'CENTER'),
-        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-        ('BOTTOMPADDING', (0, 0), (-1, 0), 9),
-        ('TOPPADDING', (0, 0), (-1, 0), 9),
-        ('BOTTOMPADDING', (0, 1), (-1, -1), 7),
-        ('TOPPADDING', (0, 1), (-1, -1), 7),
-        ('LINEBELOW', (0, 0), (-1, -1), 0.35, colors.HexColor('#DDDDDD')),
-        ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#FFF5F6')]),
-    ]))
+    table = Table(
+        table_data,
+        colWidths=[
+            45,
+            180,
+            60,
+            130,
+            170
+        ],
+        repeatRows=1
+    )
+
+    table.setStyle(
+        TableStyle([
+            (
+                "BACKGROUND",
+                (0, 0),
+                (-1, 0),
+                colors.HexColor("#EF3340")
+            ),
+            (
+                "TEXTCOLOR",
+                (0, 0),
+                (-1, 0),
+                colors.white
+            ),
+            (
+                "FONTNAME",
+                (0, 0),
+                (-1, 0),
+                "Helvetica-Bold"
+            ),
+            (
+                "ALIGN",
+                (0, 0),
+                (-1, 0),
+                "CENTER"
+            ),
+            (
+                "VALIGN",
+                (0, 0),
+                (-1, -1),
+                "MIDDLE"
+            ),
+            (
+                "GRID",
+                (0, 0),
+                (-1, -1),
+                0.5,
+                colors.HexColor("#DDDDDD")
+            ),
+            (
+                "ROWBACKGROUNDS",
+                (0, 1),
+                (-1, -1),
+                [
+                    colors.white,
+                    colors.HexColor("#FFF5F6")
+                ]
+            ),
+            (
+                "TOPPADDING",
+                (0, 0),
+                (-1, -1),
+                8
+            ),
+            (
+                "BOTTOMPADDING",
+                (0, 0),
+                (-1, -1),
+                8
+            )
+        ])
+    )
+
     elements.append(table)
+
     doc.build(elements)
-    out.seek(0)
-    filename = f'triveni-participants-{datetime.now().strftime("%Y%m%d-%H%M")}.pdf'
-    return send_file(out, as_attachment=True, download_name=filename, mimetype='application/pdf')
+
+    output.seek(0)
+
+    filename = (
+        "triveni_gift_hamper_participants_"
+        + datetime.now().strftime("%Y%m%d_%H%M%S")
+        + ".pdf"
+    )
+
+    return send_file(
+        output,
+        as_attachment=True,
+        download_name=filename,
+        mimetype="application/pdf"
+    )
 
 
-if __name__ == '__main__':
-    app.run(debug=True)
+# =========================================================
+# HEALTH CHECK
+# =========================================================
+
+@app.route("/health")
+def health():
+    return jsonify({
+        "status": "ok"
+    })
+
+
+if __name__ == "__main__":
+    app.run(
+        host="0.0.0.0",
+        port=5000,
+        debug=True
+    )
