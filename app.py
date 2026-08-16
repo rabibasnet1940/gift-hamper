@@ -57,7 +57,12 @@ def submit():
                 "error": "Missing data"
             }), 400
 
-        # Send data to Google Sheet
+        print("========== NEW SUBMISSION ==========", flush=True)
+        print("Name:", name, flush=True)
+        print("Age:", age, flush=True)
+        print("Contact:", contact, flush=True)
+        print("Google URL:", GOOGLE_SCRIPT_URL, flush=True)
+
         response = requests.post(
             GOOGLE_SCRIPT_URL,
             json={
@@ -68,11 +73,24 @@ def submit():
             timeout=20
         )
 
+        print("Google HTTP status:", response.status_code, flush=True)
+        print("Google final URL:", response.url, flush=True)
+        print("Google response:", response.text, flush=True)
+
         response.raise_for_status()
 
-        result = response.json()
+        try:
+            result = response.json()
+        except Exception:
+            print("ERROR: Google did not return JSON", flush=True)
+            return jsonify({
+                "success": False,
+                "error": "Google Apps Script did not return JSON",
+                "google_response": response.text[:500]
+            }), 500
 
-        # Duplicate participant
+        print("Parsed Google result:", result, flush=True)
+
         if result.get("duplicate"):
             return jsonify({
                 "success": False,
@@ -89,24 +107,26 @@ def submit():
                 )
             }), 500
 
+        print("SUCCESS: Saved to Google Sheet", flush=True)
+
         return jsonify({
             "success": True
         })
 
     except requests.RequestException as e:
-        print("Google Sheet connection error:", e)
-
+        print("GOOGLE REQUEST ERROR:", repr(e), flush=True)
         return jsonify({
             "success": False,
-            "error": "Google Sheet connection error"
+            "error": "Google Sheet connection error",
+            "details": str(e)
         }), 500
 
     except Exception as e:
-        print("Submit error:", e)
-
+        print("SUBMIT ERROR:", repr(e), flush=True)
         return jsonify({
             "success": False,
-            "error": "Server error"
+            "error": "Server error",
+            "details": str(e)
         }), 500
 
 
