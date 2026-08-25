@@ -1,7 +1,9 @@
-from flask import Flask, render_template, request, jsonify, send_file
+from flask import Flask, render_template, request, jsonify, send_file, Response
 import requests
 from io import BytesIO
 from datetime import datetime
+from functools import wraps
+import os
 
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
@@ -21,6 +23,42 @@ from reportlab.platypus import (
 
 
 app = Flask(__name__)
+
+
+# =========================================================
+# ADMIN AUTHENTICATION
+# =========================================================
+
+ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "admin")
+ADMIN_PASSWORD = os.environ.get(
+    "ADMIN_PASSWORD",
+    "TMC@J17#Gift!2026$Rb"
+)
+
+
+def check_auth(username, password):
+    return username == ADMIN_USERNAME and password == ADMIN_PASSWORD
+
+
+def authenticate():
+    return Response(
+        "Authentication required.",
+        401,
+        {"WWW-Authenticate": 'Basic realm="Triveni Motocorp Admin"'}
+    )
+
+
+def requires_auth(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        auth = request.authorization
+
+        if not auth or not check_auth(auth.username, auth.password):
+            return authenticate()
+
+        return f(*args, **kwargs)
+
+    return decorated
 
 
 GOOGLE_SCRIPT_URL = (
@@ -163,6 +201,7 @@ def get_participants():
 # =========================================================
 
 @app.route("/admin")
+@requires_auth
 def admin():
     participants = get_participants()
 
@@ -181,6 +220,7 @@ def admin():
 # =========================================================
 
 @app.route("/admin/export/excel")
+@requires_auth
 def export_excel():
     participants = get_participants()
 
@@ -323,6 +363,7 @@ def export_excel():
 # =========================================================
 
 @app.route("/admin/export/pdf")
+@requires_auth
 def export_pdf():
     participants = get_participants()
 
